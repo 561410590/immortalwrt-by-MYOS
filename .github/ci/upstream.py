@@ -36,10 +36,54 @@ TAKE_UPSTREAM = {
 }
 QUICKSTART = 'luci/luci-app-quickstart/luasrc/controller/quickstart.lua'
 ISTORE_ENHANCE = 'luci/luci-app-istoreenhance/Makefile'
+ISTORE = 'luci/luci-app-store/Makefile'
+HAPROXY = 'net/haproxy/Makefile'
 OPENCLASH = 'applications/luci-app-openclash'
 APPFILTER = 'applications/luci-app-appfilter'
 OAF = 'net/open-app-filter'
 UPNP_VIEW = 'applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js'
+
+
+def package_version(recipe):
+    match = re.search(r'^PKG_VERSION:=(\d+(?:\.\d+)+)(?:-r(\d+))?$', recipe, re.M)
+    if match:
+        return tuple(map(int, match[1].split('.'))), int(match[2] or 0)
+
+
+def release_update(path, base, local, incoming):
+    """Resolve only known release changes. Leave other recipe conflicts visible."""
+    keys = {'PKG_VERSION', 'PKG_HASH'}
+    if path == ISTORE:
+        keys.update(('ISTORE_UI_VERSION', 'ISTORE_UI_RELEASE'))
+    field = re.compile(r'^(' + '|'.join(sorted(keys)) + r'):=(.+)$', re.M)
+    old, new = field.findall(local), field.findall(incoming)
+    if any(len(rows) != len(keys) or dict(rows).keys() != keys for rows in (old, new)):
+        return None
+    current, latest = map(package_version, (local, incoming))
+    if not current or not latest or latest < current:
+        return None
+    old, new = dict(old), dict(new)
+    if not re.fullmatch(r'[0-9a-f]{64}', new['PKG_HASH']):
+        return None
+    if path == ISTORE and not (re.fullmatch(r'\d+(?:\.\d+)+', new['ISTORE_UI_VERSION'])
+                               and new['ISTORE_UI_RELEASE'].isdigit()):
+        return None
+    # iStore downloads its UI tag, independent of the package revision.
+    source = ('ISTORE_UI_VERSION', 'ISTORE_UI_RELEASE') if path == ISTORE else ('PKG_VERSION',)
+    if any(old[k] != new[k] for k in source) != (old['PKG_HASH'] != new['PKG_HASH']):
+        return None
+
+    def update(text):
+        return field.sub(lambda m: m[1] + ':=' + new[m[1]], text)
+
+    if path == ISTORE:
+        # Take the whole recipe only if dependencies, source rules and build options agree.
+        if update(local).rstrip('\n') == incoming.rstrip('\n'):
+            return incoming
+    elif update(base) == incoming:
+        # HAProxy carries MYOS staging flags in both the build and install commands.
+        return update(local)
+    return None
 
 
 class Merger:
@@ -124,14 +168,20 @@ class Merger:
             self.retained.append('feeds/' + name + ':' + path)
         if name == 'luci':
             path = OPENCLASH + '/Makefile'
-            versions = [
-                tuple(map(int, re.search(r'^PKG_VERSION:=(\d+(?:\.\d+)+)', self.file(tree, path), re.M)[1].split('.')))
-                for tree in (local, incoming)
-            ]
-            if versions[0] > versions[1]:
+            current, latest = (package_version(self.file(tree, path)) for tree in (local, incoming))
+            # Equal releases can still differ in the MYOS menu gate, modes and bundled UI.
+            if current and latest and current >= latest:
                 entry = self.entry(local, OPENCLASH)
+                prepared = self.replace(incoming, OPENCLASH, entry)
+                if current == latest:
+                    # MYOS views reference new JS and fonts missing from the bundled snapshot.
+                    assets = self.git('diff-tree', '-r', '-z', '--no-renames', '--name-only',
+                        '--diff-filter=A', local, incoming, '--', OPENCLASH + '/root/www/').stdout
+                    for asset in assets.decode().split('\0'):
+                        if asset and not self.entry(base, asset):
+                            prepared = self.replace(prepared, asset, self.entry(incoming, asset))
                 self.retained.append('feeds/luci:' + OPENCLASH)
-                return self.replace(base, OPENCLASH, entry), self.replace(incoming, OPENCLASH, entry)
+                return self.replace(base, OPENCLASH, entry), prepared
         if name == 'nas_luci':
             index = re.compile(r'^function index\(\)\n.*?^end\n', re.M | re.S)
             local_index = index.search(self.file(local, QUICKSTART))[0]
@@ -163,6 +213,15 @@ class Merger:
                 self.retained.append(label + ':' + path)
             elif path in TAKE_UPSTREAM.get(label, ()):
                 tree = self.replace(tree, path, self.entry(theirs, path))
+            elif ((label, path) in (('feeds/istore', ISTORE), ('feeds/packages', HAPROXY))
+                  and all(self.entry(t, path) for t in (base, ours, theirs))):
+                content = release_update(path, *(self.file(t, path) for t in (base, ours, theirs)))
+                if content is None:
+                    unresolved.append(path)
+                else:
+                    tree = self.write_file(tree, path, content)
+                    if path == HAPROXY:
+                        self.retained.append(label + ':' + path + ' MYOS build flags')
             elif label == 'feeds/luci' and path == UPNP_VIEW:
                 description = re.compile(r'^(\t+)rule\.descr,$', re.M)
                 escaped = r"\1'%h'.format(rule.descr),"
