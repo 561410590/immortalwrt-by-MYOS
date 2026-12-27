@@ -33,6 +33,9 @@ os.environ['FORCE_UNSAFE_CONFIGURE'] = '1'
 os.environ['CCACHE_BASEDIR'] = str(SOURCE)
 os.environ['MWRT_REFERENCE'] = str(WORK / 'MWRT-reference.bin')
 os.environ['MYOS_BUILD_VERSION'] = VERSION
+if MODEL in ('C2000-Ultra', 'N5000'):
+    # tuic-client 1.0.0 ships without Cargo.lock, even though the feed uses --locked.
+    os.environ['CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS'] = 'fallback'
 
 def run(name, args, cwd=SOURCE):
     print(name + ': started', flush=True)
