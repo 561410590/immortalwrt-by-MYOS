@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 REPO = os.environ['GITHUB_REPOSITORY']
-MODELS = ['C8-688', 'C5800-688', 'NBCPE-688', 'C2000MAX', 'C2000-Ultra', 'N5000']
+MODELS = ['C8-668', 'C8-688', 'C5800-688', 'NBCPE-688', 'C2000MAX', 'C2000-Ultra', 'N5000']
 
 def gh(*args, check=True):
     return subprocess.run(['gh', *args], check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

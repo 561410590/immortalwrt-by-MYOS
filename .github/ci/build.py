@@ -25,6 +25,8 @@ BRANCH = os.environ['BRANCH']
 MODEL = os.environ['MODEL']
 MAKE_VERSION = VERSION if BRANCH == 'main' else 'V' + VERSION
 MAKE_OPTIONS = ['CONFIG_CCACHE=y', 'VERSION_NUMBER=' + MAKE_VERSION]
+if MODEL == 'C8-668':
+    MAKE_OPTIONS.append('MYOS_USB_SOURCE=' + str(WORK / 'c8668-sms'))
 MAIN_PROFILES = {'C8-688': 'nradio_c8-688', 'C5800-688': 'nradio_c5800-688',
                  'NBCPE-688': 'nradio_nbcpe-688'}
 LOGS.mkdir(exist_ok=True)
@@ -74,7 +76,10 @@ def prepare():
     if BRANCH != 'main':
         (SOURCE / 'dl').mkdir(exist_ok=True)
         shutil.copy2(INPUTS / 'Xray-core-26.10.10.tar.gz', SOURCE / 'dl')
-    if BRANCH == 'main':
+    if MODEL == 'C8-668':
+        unpack('c8668')
+        unpack('c8668-packages')
+    elif BRANCH == 'main':
         unpack('main-binaries')
         unpack('mwrt')
         if (WORK / 'MWRT-reference.bin').is_file():
@@ -86,12 +91,25 @@ def prepare():
         (LOGS / 'private-overlay.log').unlink()
     shutil.rmtree(INPUTS)
     config = SOURCE / '.config'
-    text = re.sub(r'(?m)^CONFIG_VERSION_NUMBER=.*$', 'CONFIG_VERSION_NUMBER="' + MAKE_VERSION + '"', config.read_text())
+    seed = IMAGE / 'nradio-c8-668gl/config.seed' if MODEL == 'C8-668' else config
+    text = re.sub(r'(?m)^CONFIG_VERSION_NUMBER=.*$', 'CONFIG_VERSION_NUMBER="' + MAKE_VERSION + '"', seed.read_text())
     required = ['kmod-nft-queue']
     if BRANCH == 'main':
         required += ['lua-md5', 'lua-mosquitto', 'libcares', 'libmosquitto-nossl', 'mosquitto-nossl',
                      'luci-app-qiyougamebooster', 'luci-i18n-qiyougamebooster-zh-cn', 'qiyougamebooster']
-    if MODEL == 'C8-688':
+    if MODEL == 'C8-668':
+        # The WT9108 assembler installs the same userspace IPKs as the local build.
+        # Keep the board's kernel, wireless drivers and library dependencies native.
+        for ipk in (SOURCE / 'bin/packages/aarch64_cortex-a53/myos-local').glob('*.ipk'):
+            name = ipk.name.split('_', 1)[0]
+            text = text.replace(f'CONFIG_PACKAGE_{name}=m\n', '')
+        required += ['luci-app-store', 'kmod-netlink-diag', 'iptables-nft', 'ip6tables-nft',
+                     'iptables-mod-extra', 'iptables-mod-tproxy', 'ipset', 'libipset',
+                     'libbpf', 'libelf', 'libev', 'libsodium', 'libltdl', 'liblua5.3',
+                     'libudns', 'libyaml', 'lyaml', 'libpcre2', 'libreadline', 'libpcap',
+                     'coreutils-base64', 'coreutils-nohup', 'bc', 'ca-certificates',
+                     'mtk-smp', 'lsblk', 'bash', 'ruby', 'ruby-yaml']
+    elif MODEL == 'C8-688':
         required += ['luci-app-ttyd', 'luci-i18n-ttyd-zh-cn',
                      'luci-i18n-package-manager-zh-cn', 'ppp', 'ppp-mod-pppoe', 'luci-proto-ppp',
                      'wireguard-tools', 'luci-proto-wireguard']
@@ -139,16 +157,20 @@ def assemble(model):
         root = KDIR / 'root-nbcpe-myos'
         firmware = SOURCE / 'bin/targets/mediatek/filogic' / filename
     else:
-        patterns = {'C2000MAX': ('*nradio_c2000-max*sysupgrade.bin', 'root-c2000max-MYOS'),
+        patterns = {'C8-668': ('*nradio_c8-668gl*sysupgrade.bin', 'root-c8668-myos'),
+                    'C2000MAX': ('*nradio_c2000-max*sysupgrade.bin', 'root-c2000max-MYOS'),
                     'C2000-Ultra': ('*nradio_c2000-ultra*sysupgrade.bin', 'root-c2000ultra-*-app'),
                     'N5000': ('*nradio_n5000*sysupgrade.bin', 'root-n5000-*-app')}
         pattern, root_pattern = patterns[model]
         firmware = max((SOURCE / 'bin/targets/mediatek/filogic').glob(pattern), key=lambda p: p.stat().st_mtime)
         root = max((p for p in KDIR.glob(root_pattern) if p.is_dir()), key=lambda p: p.stat().st_mtime)
+    package_inputs = ['--package-input', KUNPENG_PACKAGES]
+    if model == 'C8-668':
+        package_inputs += ['--package-input', KDIR / 'packages-c8668-myos']
     run(model + '-permissions', ['python3', Path(__file__).with_name('permissions.py'),
         '--source', SOURCE, '--root', root, '--firmware', firmware,
         '--output', LOGS / (model + '-permissions'), '--version', VERSION,
-        '--package-input', KUNPENG_PACKAGES])
+        *package_inputs])
     target = OUTPUT / filename
     shutil.copy2(firmware, target)
     return {'model': model, 'version': VERSION, 'date': datetime.datetime.now(datetime.timezone.utc).isoformat(),

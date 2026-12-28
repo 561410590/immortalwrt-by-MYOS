@@ -9,7 +9,7 @@ on:
         description: Firmware
         type: choice
         default: all
-        options: [all, C8-688, C5800-688, NBCPE-688, C2000MAX, C2000-Ultra, N5000]
+        options: [all, C8-668, C8-688, C5800-688, NBCPE-688, C2000MAX, C2000-Ultra, N5000]
       models:
         description: Optional comma-separated model list for rebuilding a subset
         type: string
@@ -80,8 +80,10 @@ jobs:
             /${{ matrix.branch }}.tar.gz*
             /${{ matrix.branch }}.patch
             ${{ matrix.model != 'C2000MAX' && '/factory.tar.gz*' || '' }}
-            ${{ matrix.branch == 'main' && '/main-binaries.tar.gz*' || '/Xray-core-26.10.10.tar.gz' }}
-            ${{ matrix.branch == 'main' && '/mwrt.tar.gz*' || '' }}
+            ${{ matrix.model == 'C8-668' && '/c8668*.tar.gz*' || '' }}
+            ${{ matrix.branch == 'main' && matrix.model != 'C8-668' && '/main-binaries.tar.gz*' || '' }}
+            ${{ matrix.branch == 'main' && matrix.model != 'C8-668' && '/mwrt.tar.gz*' || '' }}
+            ${{ matrix.branch != 'main' && '/Xray-core-26.10.10.tar.gz' || '' }}
           persist-credentials: false
       - name: Merge upstream userspace
         run: python3 automation/.github/ci/upstream.py --source source --output logs/upstream.json

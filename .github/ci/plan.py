@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-groups = {'main': ['C8-688', 'C5800-688', 'NBCPE-688'],
+groups = {'main': ['C8-668', 'C8-688', 'C5800-688', 'NBCPE-688'],
           'C2000MAX': ['C2000MAX'], 'C2000-Ultra': ['C2000-Ultra'], 'N5000': ['N5000']}
 matrix = []
 requested = {model.strip() for model in os.environ['MODEL'].split(',')}
